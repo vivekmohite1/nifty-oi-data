@@ -263,14 +263,15 @@ def sig(o, p, i, n, typ):
     return {"pc": pc, "dp": dp, "d": d, "tx": tx}
 
 
-def judge(D, L, U, cfg, st, nreal):
+def judge(D, L, U, cfg, st, nreal, real):
     """दर 15 मिनिटांचा दिशा संकेत (वर / खाली / रेंज)."""
     i = D["N"] - 1
     j = i - i % 15
     lv = {x["k"]: x for x in D["lv"]}
-    if nreal < 20 or j - 15 < 0 or L not in lv or U not in lv:
+    near = lambda c: any((c + d) in real for d in range(-2, 3))
+    if nreal < 20 or j - 15 < 0 or not near(j) or not near(j - 15) or L not in lv or U not in lv:
         return {"cls": "", "text": "● डेटा जमा होतोय, थोड्या वेळाने दिशा दिसेल",
-                "sub": f"{inr(L)} ते {inr(U)} | कोड नुकताच सुरू झाला असेल तर सुमारे 20 मिनिटं लागतात"}, []
+                "sub": f"{inr(L)} ते {inr(U)} | कोड नुकताच सुरू झाला किंवा मधे बंद होता, पुढचा आढावा {hm(st + j + 15)} ला"}, []
     arrow = lambda d: '<span class="up">▲ वर</span>' if d > 0 else '<span class="dn">▼ खाली</span>' if d < 0 else "● तटस्थ"
     sc, big, rs = 0, 0, []
     for lab, k, t in ((f"{inr(U)} Call", U, "CE"), (f"{inr(L)} Put", L, "PE")):
@@ -301,11 +302,12 @@ def judge(D, L, U, cfg, st, nreal):
             "sub": f"{inr(L)} ते {inr(U)} | {hm(st + j)} चा 15 मिनिटांचा आढावा, पुढचा {hm(st + j + 15)} ला"}, rs
 
 
-def sudden_check(D, L, U, cfg, recent):
+def sudden_check(D, L, U, cfg, real):
     """5 मिनिटांत अचानक मोठा बदल (फक्त वरचा आणि खालचा स्तर)."""
     i = D["N"] - 1
     lv = {x["k"]: x for x in D["lv"]}
-    if recent < 4 or L not in lv or U not in lv:
+    near1 = lambda c: any((c + d) in real for d in (-1, 0, 1))
+    if sum(1 for c in range(i - 5, i + 1) if c in real) < 4 or not near1(i) or not near1(i - 5) or L not in lv or U not in lv:
         return None
     best = None
     for k, t in ((U, "CE"), (U, "PE"), (L, "CE"), (L, "PE")):
@@ -377,18 +379,19 @@ def build_data(df, cfg, ch, state):
         es = e.isoformat()
         days = [day_data(df, d, es, ks, today) for d in dates]
         D = days[0]
-        banner, reasons, sud, cov = {"cls": "", "text": "● अजून डेटा आलेला नाही", "sub": ""}, [], None, []
+        banner, reasons, sud, cov, rl = {"cls": "", "text": "● अजून डेटा आलेला नाही", "sub": ""}, [], None, [], []
         if D:
             tsub = tdf[tdf["expiry"] == es]
             i = D["N"] - 1
             nreal = int(tsub["m"].nunique())
-            recent = int((tsub["m"].drop_duplicates() >= i - 5).sum())
-            banner, reasons = judge(D, L, U, cfg, st, nreal)
+            real = set(int(m) for m in tsub["m"])
+            banner, reasons = judge(D, L, U, cfg, st, nreal, real)
             cov = coverage(tsub, st, en, i)
+            rl = [1 if m in real else 0 for m in range(D["N"])]
             if n == 0:  # आवाज आणि अचानक बदल फक्त चालू महिन्याच्या expiry साठी
-                update_sudden(state, sudden_check(D, L, U, cfg, recent), ts, cfg)
+                update_sudden(state, sudden_check(D, L, U, cfg, real), ts, cfg)
                 sud = state["sudden"] and {k: state["sudden"][k] for k in ("t", "msg", "tx", "d")}
-        exps.append({"label": e.strftime("%d %b %Y"), "days": days, "cov": cov, "banner": banner,
+        exps.append({"label": e.strftime("%d %b %Y"), "days": days, "cov": cov, "rl": rl, "banner": banner,
                      "reasons": reasons, "sudden": sud})
     labels = [f"{WD[d.weekday()]} {d.day} {d.strftime('%b')}" + (" (आज)" if d == today else "") for d in dates]
     return {"ins": {"n": cfg["title"], "g": g, "st": st, "en": en}, "gen": int(time.time()), "days": labels, "L": L, "exps": exps}
@@ -576,7 +579,7 @@ ul{margin:6px 0 0;padding-left:20px;font-size:14px}
 <section><h2 id="h1"></h2><div class="row" id="mt"></div><div class="sc" id="live"></div>
 <div class="lg">▲ = बाजार वर जाण्यास पोषक, ▼ = खाली जाण्यास पोषक. संकेत गेल्या 15 मिनिटांच्या OI आणि भावाच्या बदलावरून. Call OI घटणं = वर पोषक, Put OI घटणं = खाली पोषक.</div></section>
 <section><h2 id="h2"></h2><div class="row" id="lv"></div><div class="sc" id="hr"></div>
-<div class="lg">प्रत्येक तासाचा OI बदल, Volume आणि भावाचा बदल. (अपूर्ण) = त्या तासात कोड पूर्ण वेळ चालला नाही. शेवटचा कॉलम संपूर्ण दिवसाचा.</div></section>
+<div class="lg">प्रत्येक तासाचा OI बदल, Volume आणि भावाचा बदल. (अपूर्ण) = त्या तासात कोड पूर्ण वेळ चालला नाही (उदा. PC बदलताना). बदलाचे कॉलम `-` असतील तर त्या वेळी डेटा नव्हता. शेवटचा कॉलम संपूर्ण दिवसाचा.</div></section>
 <section><h2 id="h3"></h2><div class="sc" id="dy"></div>
 <div class="lg">प्रत्येक दिवसाचा record बाजूबाजूला, आज डावीकडे. स्तर वरच्या चिप्सवरून बदला.</div></section>
 </div>
@@ -596,10 +599,11 @@ function sg(a,t,i){const o=a.o[i]-a.o[i-15],p=a.p[i]-a.p[i-15],pc=o/(a.o[i]-o)*1
 const kc=s=>s[0]=='▲'?'up':s[0]=='▼'?'dn':'';
 function norm(){const z=a=>a.map(x=>x==null?NaN:x);
  DATA.exps.forEach(E=>E.days=E.days.map(D=>{if(!D)return null;D.sp=z(D.sp);D.lv.forEach(l=>['ce','pe'].forEach(t=>['o','v','p'].forEach(c=>l[t][c]=z(l[t][c]))));return D}))}
-function live(D){
+function live(D,E){
  const I=DATA.ins,i=D.N-1,m=S.m,nm=m=='o'?'OI':m=='v'?'Volume':'भाव';
- const side=(x,t)=>{const a=x[t],A=a[m],s=sg(a,t,i);
-  return'<td>'+(m=='p'?p1(A[i]):f(A[i]))+'</td>'+[5,15,60].map(n=>{const v=A[i]-A[i-n];return'<td class="'+cls(v,t,m)+'">'+(m=='p'?fp(v):f(v,1))+'</td>'}).join('')+'<td class="'+kc(s)+'">'+s+'</td>'};
+ const ok=n=>[-2,-1,0,1,2].some(d=>E.rl&&E.rl[i-n+d]);
+ const side=(x,t)=>{const a=x[t],A=a[m],s=ok(15)?sg(a,t,i):'● -';
+  return'<td>'+(m=='p'?p1(A[i]):f(A[i]))+'</td>'+[5,15,60].map(n=>{const v=ok(n)?A[i]-A[i-n]:NaN;return'<td class="'+cls(v,t,m)+'">'+(m=='p'?fp(v):f(v,1))+'</td>'}).join('')+'<td class="'+kc(s)+'">'+s+'</td>'};
  let h='<table><tr class="g"><th></th><th colspan="5">Call</th><th colspan="5">Put</th></tr><tr><th>स्तर</th>'+('<th>'+nm+'</th><th>5 मि</th><th>15 मि</th><th>1 तास</th><th>संकेत</th>').repeat(2)+'</tr>',sh=0;
  D.lv.filter(x=>x.k==DATA.L||x.k==DATA.L+I.g).sort((a,b)=>b.k-a.k).forEach(x=>{
   if(!sh&&x.k<=D.sp[i]){h+='<tr class="sr"><td colspan="11">'+I.n+' '+f(D.sp[i])+'</td></tr>';sh=1}
@@ -643,7 +647,7 @@ function render(){
  $('#h1').textContent='आत्ता काय चालू आहे: '+(DATA.L+I.g).toLocaleString('en-IN')+' (वर) आणि '+DATA.L.toLocaleString('en-IN')+' (खाली) (5 मि, 15 मि, 1 तास)';
  $('#h2').textContent='आजचा दिवस तासाप्रमाणे: स्तर '+kk;
  $('#h3').textContent='रोजचा record बाजूबाजूला (शेवटचे '+DATA.days.length+' दिवस): स्तर '+kk;
- $('#live').innerHTML=live(D);$('#hr').innerHTML=tbl(hcols(D,E));$('#dy').innerHTML=tbl(dcols(E));
+ $('#live').innerHTML=live(D,E);$('#hr').innerHTML=tbl(hcols(D,E));$('#dy').innerHTML=tbl(dcols(E));
  document.querySelectorAll('.sc').forEach((e,j)=>e.scrollLeft=keep[j]||0)}
 function setM(m){S.m=m;render()}
 function setK(k){S.k=k;render()}
@@ -702,6 +706,8 @@ def main():
                 save_rows(snapshot(api, cfg, pre, ch))
         api.newday()
         for m in range(st, st + 120):
+            if st + 60 <= m < st + 110:  # demo: PC बदलताना पडणारा खंड
+                continue
             SIM["now"] = dt.datetime.combine(today, dt.time(m // 60, m % 60))
             save_rows(snapshot(api, cfg, pre, ch))
         df = load_history(cfg, st)
